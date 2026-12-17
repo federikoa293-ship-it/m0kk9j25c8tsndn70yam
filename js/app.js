@@ -1,4 +1,4 @@
-// ScanMtg — logica UI.
+﻿// ScanMtg — logica UI.
 (function () {
   const { scryfall, ocr, moxfield, store } = SM;
 
@@ -12,10 +12,14 @@
   const hide = (el) => el.classList.add('hidden');
   const eur = (n) => (typeof n === 'number') ? '€' + n.toFixed(2).replace('.', ',') : 'n/d';
 
-  function setStatus(msg, isError = false) {
+  // `icon` è un nome di icona (vedi icons.js). Il markup dell'icona è nostro e
+  // fidato; il messaggio resta un nodo di testo, così un nome di carta non può
+  // mai essere interpretato come HTML.
+  function setStatus(msg, isError = false, icon) {
     const s = $('scan-status');
     if (!msg) { hide(s); return; }
-    s.textContent = msg;
+    s.innerHTML = icon && SM.ic ? SM.ic(icon) + ' ' : '';
+    s.appendChild(document.createTextNode(msg));
     s.classList.toggle('error', isError);
     show(s);
   }
@@ -34,20 +38,78 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantWake) requestWakeLock(); });
 
   // ---- Navigazione tab ----
+  let currentView = 'view-scan';
+
+  // Mostra una scheda. NON tocca la cronologia: ci pensa chi la chiama, così
+  // il tasto indietro può usarla per tornare alla scheda precedente.
+  function showView(view) {
+    if (!$(view) || view === currentView) return;
+    const el = $(view);
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === view));
+    currentView = view;
+    document.body.dataset.view = view;   // la testata mostra il menu ☰ solo nella scheda Gioco
+
+    // Animazione d'ingresso: riavviata togliendo e rimettendo la classe.
+    el.classList.remove('view-in');
+    void el.offsetWidth;                 // forza il riavvio dell'animazione
+    el.classList.add('view-in');
+
+    // La fotocamera si spegne subito (è una risorsa, non un disegno).
+    if (view !== 'view-scan') { $('auto-mode').checked = false; stopCamera(); setCamUI(false); resumePreview(); }
+    if (view === 'view-life') requestWakeLock(); else releaseWakeLock();
+
+    // Il lavoro pesante parte DOPO che il browser ha disegnato il primo
+    // fotogramma della transizione: altrimenti l'animazione salta di netto.
+    SM.anim.dopoIlDisegno(() => {
+      if (view === 'view-list') renderList();
+      if (view === 'view-rules' && SM.rules) SM.rules.onShow();
+    });
+  }
+
   document.querySelectorAll('.tab').forEach(tab => {
     tab.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-      tab.classList.add('active');
       const view = tab.dataset.view;
-      $(view).classList.add('active');
-      if (view === 'view-list') renderList();
-      // La fotocamera non parte da sola: si accende col pulsante. Uscendo si spegne.
-      if (view !== 'view-scan') { $('auto-mode').checked = false; stopCamera(); setCamUI(false); resumePreview(); }
-      // Schermo sempre acceso solo nel Gioco.
-      if (view === 'view-life') requestWakeLock(); else releaseWakeLock();
+      if (view === currentView) return;
+      const prev = currentView;
+      showView(view);
+      SM.nav.push('scheda', () => showView(prev));
     });
   });
+
+  // Esposto per le altre parti dell'app (e per i test).
+  SM.views = { show: showView, current: () => currentView };
+
+  // ---- Scanner richiudibile ----
+  // All'avvio è chiuso: l'app si apre sulla ricerca per nome. Chiudendolo si
+  // spegne sempre la fotocamera, altrimenti resterebbe accesa dietro un
+  // pannello invisibile (batteria e spia accesa per niente).
+  function setScannerOpen(open) {
+    const panel = $('scan-panel'), toggle = $('scan-toggle');
+    if (!panel || !toggle) return;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    SM.anim.fisarmonica(panel, open);
+    if (open) {
+      // OpenCV e il database impronte (~10 MB) partono APRENDO il pannello,
+      // non premendo "Avvia scanner": si caricano mentre leggi la schermata,
+      // così al momento della scansione è già tutto pronto.
+      SM.anim.dopoIlDisegno(() => { try { ensureScanAssets(); } catch (e) { /* offline */ } });
+    } else {
+      $('auto-mode').checked = false;
+      stopCamera();
+      setCamUI(false);
+    }
+  }
+  // Il guard evita che una modifica all'HTML faccia saltare l'intero app.js.
+  if ($('scan-toggle')) {
+    $('scan-toggle').addEventListener('click', () => {
+      const apri = $('scan-panel').hidden;
+      setScannerOpen(apri);
+      // Aperto lo scanner, il tasto indietro lo richiude invece di uscire.
+      if (apri) SM.nav.push('scanner', () => setScannerOpen(false));
+      else SM.nav.pop('scanner');
+    });
+  }
 
   // ================= SCANNER (anteprima dal vivo) =================
   let stream = null;       // MediaStream della fotocamera
@@ -102,8 +164,8 @@
   // Aggiorna i controlli in base allo stato acceso/spento della fotocamera.
   function setCamUI(on) {
     const shot = $('btn-shot');
-    if (on) { show($('cam-wrap')); hide($('cam-off')); shot.textContent = '📷 Scansiona'; show($('btn-stop')); }
-    else { hide($('cam-wrap')); show($('cam-off')); shot.textContent = '📷 Avvia scanner'; hide($('btn-stop')); }
+    if (on) { show($('cam-wrap')); hide($('cam-off')); shot.innerHTML = SM.ic('camera') + ' Scansiona'; show($('btn-stop')); }
+    else { hide($('cam-wrap')); show($('cam-off')); shot.innerHTML = SM.ic('camera') + ' Avvia scanner'; hide($('btn-stop')); }
   }
 
   // Frazioni del riquadro guida (a forma di carta) — combaciano con .cam-guide nel CSS.
@@ -370,7 +432,7 @@
       const imgTop = imgCands[0] || null;
 
       // (B) OCR del nome — sulla carta raddrizzata uso la fascia precisa del titolo (più nitida).
-      if (!silent) setStatus('🔎 Leggo la carta…');
+      if (!silent) setStatus('Leggo la carta…', false, 'search');
       const nameReg = rectCanvas ? NAME_REGION_RECT : NAME_REGION;
       const nameImg = captureRegion(nameReg, rectCanvas ? 1000 : 760);
       let candidates = nameImg ? await ocr.ocrImage(nameImg) : [];
@@ -387,7 +449,7 @@
         return;
       }
 
-      if (!silent) setStatus('🃏 Cerco…');
+      if (!silent) setStatus('Cerco…', false, 'cards');
       let ocrCard = candidates.length ? await scryfall.identifyFromCandidates(candidates) : null;
       if (!alive()) return;
 
@@ -487,14 +549,14 @@
 
     $('result-name').textContent = card.name;
     const pr = $('result-printed');
-    if (card.printedName) { pr.textContent = '🇮🇹 ' + card.printedName; show(pr); } else hide(pr);
+    if (card.printedName) { pr.innerHTML = '<span class="lang-tag">IT</span>'; pr.appendChild(document.createTextNode(card.printedName)); show(pr); } else hide(pr);
 
     fillEditions([card], 0, true);
     $('result-qty').textContent = '1';
     hide($('cam-wrap'));               // nascondi l'anteprima mentre confermi
     hide($('alts'));
     show($('scan-result'));
-    setStatus(opts.uncertain ? '🤔 Non sono sicuro: controlla nome ed edizione, o scegli un\'alternativa qui sotto.' : '');
+    setStatus(opts.uncertain ? 'Non sono sicuro: controlla nome ed edizione, o scegli un\'alternativa qui sotto.' : '');
 
     // Carica tutte le edizioni (con prezzi) in background.
     scryfall.printingsByName(card.name).then(editions => {
@@ -539,24 +601,47 @@
       sb.appendChild(opt);
     }
     sb.value = sel;
+    // Tendina fatta in casa al posto di quella nativa (e aggiornata quando le
+    // edizioni arrivano in ritardo da Scryfall).
+    SM.dropdown.enhanceAll(sb.parentNode);
+    SM.dropdown.refresh(sb);
     applyEdition();
   }
 
   async function switchToName(name) {
-    setStatus('🔄 Carico ' + name + '…');
+    setStatus('Carico ' + name + '…', false, 'refresh');
     const card = await scryfall.cardByName(name);
     if (!card) { setStatus('Non trovata: ' + name, true); return; }
     await presentMatch(card, name);
   }
 
   // Aggiorna prezzo + miniatura in base all'edizione selezionata.
+  // Sulle carte a due facce compare il tasto per girare anche qui, così puoi
+  // controllare il retro prima di aggiungerla alla lista.
   function applyEdition() {
     if (!pending) return;
     const e = pending.editions[pending.sel];
     $('result-price').textContent = eur(e.priceEur);
-    const th = $('result-thumb');
+    const th = $('result-thumb'), fl = $('result-flip');
+    pending.showBack = false;
     if (e.image) { th.src = e.image; show(th); } else hide(th);
+    if (fl) {
+      if (e.image && e.backImage) { show(fl); fl.innerHTML = SM.ic('refresh') + ' Gira'; new Image().src = e.backImage; }
+      else hide(fl);
+    }
   }
+
+  // Alterna fronte/retro della miniatura del risultato.
+  function toggleResultFace() {
+    if (!pending) return;
+    const e = pending.editions[pending.sel];
+    if (!e || !e.backImage) return;
+    pending.showBack = !pending.showBack;
+    $('result-thumb').src = pending.showBack ? e.backImage : e.image;
+    $('result-flip').innerHTML = SM.ic('refresh') + (pending.showBack ? ' Fronte' : ' Gira');
+  }
+
+  if ($('result-flip')) $('result-flip').addEventListener('click', toggleResultFace);
 
   $('edition-select').addEventListener('change', (ev) => {
     if (!pending) return;
@@ -587,7 +672,7 @@
     lastTriedTop = '';
     updateBadge();
     resumePreview();
-    setStatus(`✅ Aggiunta: ${added}` + ($('auto-mode').checked ? ' · inquadra la prossima…' : ''));
+    setStatus(`${SM.ic('ok')} Aggiunta: ${added}` + ($('auto-mode').checked ? ' · inquadra la prossima…' : ''));
     if ($('auto-mode').checked) startAuto();
   });
 
@@ -608,11 +693,22 @@
   // ---- Ricerca manuale ----
   $('btn-manual').addEventListener('click', manualSearch);
   $('manual-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') manualSearch(); });
+  // Suggerimenti mentre scrivi: un tocco su un nome apre subito la carta.
+  SM.suggest.attach($('manual-input'), {
+    onPick: async (name) => {
+      $('manual-input').blur();
+      setStatus('Carico ' + name + '…', false, 'search');
+      const card = await scryfall.cardByName(name);
+      if (!card) { setStatus('Non trovata: ' + name, true); return; }
+      setStatus('');
+      await presentMatch(card, name);
+    }
+  });
 
   async function manualSearch() {
     const q = $('manual-input').value.trim();
     if (q.length < 3) return;
-    setStatus('🔎 Ricerca…');
+    setStatus('Ricerca…', false, 'search');
     let card = await scryfall.fuzzyEnglish(q);
     if (!card) card = await scryfall.searchMultilingual(q);
     if (!card) { setStatus('Nessuna carta trovata per "' + q + '".', true); return; }
@@ -632,15 +728,15 @@
       const sub = [c.set ? c.set + ' · #' + c.collector : '', eur(c.priceEur)].filter(Boolean).join(' · ');
       const li = document.createElement('li');
       const sub2 = c.anyEdition ? (c.name + ' — edizione automatica') : sub;
+      // Niente bottone "occhio": tocchi il nome e vedi la carta.
       li.innerHTML = `
-        <button class="vcard" title="Vedi carta">🔍</button>
-        <span class="name">${escapeHtml(c.name)}<small>${escapeHtml(sub2)}</small></span>
-        <button class="varbtn" title="Cambia edizione / variant">🏷</button>
+        <span class="name vcard-t" title="Vedi carta">${escapeHtml(c.name)}<small>${escapeHtml(sub2)}</small></span>
+        <button class="varbtn" title="Cambia edizione / variant">${SM.ic('tag')}</button>
         <span class="q">
           <button data-act="dec">−</button><strong>${c.qty}</strong><button data-act="inc">+</button>
         </span>
-        <button class="del" title="Rimuovi">🗑</button>`;
-      li.querySelector('.vcard').onclick = () => openCardViewer(c);
+        <button class="del" title="Rimuovi">${SM.ic('trash')}</button>`;
+      li.querySelector('.vcard-t').onclick = () => openCardViewer(c);
       li.querySelector('.varbtn').onclick = () => openVariant(c);
       li.querySelector('[data-act="dec"]').onclick = () => { cards = store.setQty(cards, id, c.qty - 1); renderList(); updateBadge(); };
       li.querySelector('[data-act="inc"]').onclick = () => { cards = store.setQty(cards, id, c.qty + 1); renderList(); updateBadge(); };
@@ -651,22 +747,42 @@
   }
 
   // Mostra la carta per intero (quella edizione specifica) in un overlay.
+  // Le carte a due facce hanno il tasto per girarle e vedere il retro.
   async function openCardViewer(c) {
     let ov = document.getElementById('card-viewer');
     if (!ov) { ov = document.createElement('div'); ov.id = 'card-viewer'; ov.className = 'lc-overlay'; document.body.appendChild(ov); }
     const cap = c.set ? `${c.name} · ${c.set} #${c.collector}` : c.name;
-    ov.innerHTML = `<div class="cv-box"><img class="cv-img" alt="${escapeHtml(c.name)}" /><div class="cv-cap">⏳ ${escapeHtml(cap)}</div></div>`;
-    ov.classList.add('show');
-    ov.onclick = () => ov.classList.remove('show');
-    let url = c.image;
-    if (!url) {
+    ov.innerHTML = `<div class="cv-box">
+      <img class="cv-img" alt="${escapeHtml(c.name)}" />
+      <button class="cv-flip hidden" type="button">${SM.ic('refresh')} <span class="cv-flip-t">Gira</span></button>
+      <div class="cv-cap">${SM.ic('hourglass')} ${escapeHtml(cap)}</div>
+    </div>`;
+    SM.nav.openOverlay(ov, 'carta');
+    ov.onclick = (e) => { if (!e.target.closest('.cv-flip')) SM.nav.closeOverlay('carta'); };
+
+    let front = c.image, back = c.backImage, backName = c.backName;
+    if (!front || (back === undefined && String(c.name).includes('//'))) {
       let card = (c.set && c.collector) ? await scryfall.cardBySetNumber(c.set, c.collector) : null;
       if (!card) card = await scryfall.cardByName(c.name);
-      url = card && card.image;
+      if (card) { front = front || card.image; back = back || card.backImage; backName = backName || card.backName; }
     }
-    const img = ov.querySelector('.cv-img'), capEl = ov.querySelector('.cv-cap');
-    if (url) { img.src = url; capEl.textContent = cap; }
-    else capEl.textContent = cap + ' — immagine non disponibile (serve internet)';
+
+    const img = ov.querySelector('.cv-img'), capEl = ov.querySelector('.cv-cap'), flip = ov.querySelector('.cv-flip');
+    if (!front) { capEl.textContent = cap + ' — immagine non disponibile (serve internet)'; return; }
+
+    let fronte = true;
+    const disegna = () => {
+      img.src = fronte ? front : back;
+      capEl.textContent = fronte ? cap : (backName || 'Retro') + ' · retro';
+      const t = flip.querySelector('.cv-flip-t');
+      if (t) t.textContent = fronte ? 'Gira' : 'Fronte';
+    };
+    disegna();
+    if (back) {
+      flip.classList.remove('hidden');
+      flip.onclick = () => { fronte = !fronte; disegna(); };
+      new Image().src = back;
+    }
   }
 
   // Cambia edizione/variant di una carta (con "Default" = automatica).
@@ -674,17 +790,20 @@
     let ov = document.getElementById('var-modal');
     if (!ov) { ov = document.createElement('div'); ov.id = 'var-modal'; ov.className = 'lc-overlay'; document.body.appendChild(ov); }
     const oldId = store.idOf(c);
-    ov.innerHTML = `<div class="lc-sheet"><div class="lc-sheet-h"><b>${escapeHtml(c.name)}</b><button class="lc-close" data-close>✕</button></div>
+    ov.innerHTML = `<div class="lc-sheet"><div class="lc-sheet-h"><b>${escapeHtml(c.name)}</b><button class="lc-close" data-close>${SM.ic('close')}</button></div>
       <div class="lc-sec-t">Variant / Edizione</div>
       <select id="var-select" class="select"><option>Carico edizioni…</option></select>
       <button id="var-save" class="primary" style="margin-top:14px">Salva</button></div>`;
-    ov.classList.add('show');
-    ov.onclick = (e) => { if (e.target === ov || e.target.hasAttribute('data-close')) ov.classList.remove('show'); };
+    SM.nav.openOverlay(ov, 'edizione');
+    ov.onclick = (e) => { if (e.target === ov || e.target.closest('[data-close]')) SM.nav.closeOverlay('edizione'); };
     const eds = await scryfall.printingsByName(c.name);
     const sel = document.getElementById('var-select');
     if (!sel) return;
     sel.innerHTML = `<option value="default"${c.anyEdition ? ' selected' : ''}>Default (edizione automatica)</option>` +
       eds.map((e, i) => `<option value="${i}"${(!c.anyEdition && e.set === c.set && e.collector === c.collector) ? ' selected' : ''}>${e.set} · ${e.setName} · #${e.collector} — ${eur(e.priceEur)}</option>`).join('');
+    // Le edizioni arrivano dopo l'apertura: la tendina si costruisce ora.
+    SM.dropdown.enhanceAll(ov);
+    SM.dropdown.refresh(sel);
     document.getElementById('var-save').onclick = () => {
       const card = cards.find(x => store.idOf(x) === oldId);
       if (card) {
@@ -696,47 +815,21 @@
         }
         store.save(cards);
       }
-      ov.classList.remove('show'); renderList(); updateBadge();
+      SM.nav.closeOverlay('edizione'); renderList(); updateBadge();
     };
   }
 
-  // Importa una decklist (stile Moxfield) e aggiunge le carte alla lista.
-  $('btn-import').addEventListener('click', openImport);
-  function openImport() {
-    let ov = document.getElementById('imp-modal');
-    if (!ov) { ov = document.createElement('div'); ov.id = 'imp-modal'; ov.className = 'lc-overlay'; document.body.appendChild(ov); }
-    ov.innerHTML = `<div class="lc-sheet"><div class="lc-sheet-h"><b>📥 Importa da Moxfield</b><button class="lc-close" data-close>✕</button></div>
-      <p class="muted">Incolla la lista, una carta per riga (es. <code>1 Lightning Bolt</code> oppure <code>2 Sol Ring (MSC) 213</code>).</p>
-      <textarea id="imp-text" class="imp-text" rows="8" placeholder="1 Lightning Bolt&#10;2 Counterspell (MH2) 267"></textarea>
-      <button id="imp-go" class="primary" style="margin-top:10px">Importa</button>
-      <div id="imp-status" class="muted" style="margin-top:8px"></div></div>`;
-    ov.classList.add('show');
-    ov.onclick = (e) => { if (e.target === ov || e.target.hasAttribute('data-close')) ov.classList.remove('show'); };
-    document.getElementById('imp-go').onclick = () => runImport(document.getElementById('imp-text').value, document.getElementById('imp-status'), document.getElementById('imp-go'));
-  }
-
-  async function runImport(text, statusEl, btn) {
-    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-    if (!lines.length) { statusEl.textContent = 'Incolla prima una lista.'; return; }
-    btn.disabled = true;
-    let added = 0, failed = 0, i = 0;
-    for (const line of lines) {
-      i++;
-      const m = line.match(/^(\d+)\s*[xX]?\s+(.+?)\s*(?:\(([^)]+)\)\s*([^\s]+)?)?\s*$/);
-      if (!m) { failed++; continue; }
-      const qty = parseInt(m[1], 10) || 1, name = m[2].trim(), set = m[3], num = m[4];
-      statusEl.textContent = `Importo ${i}/${lines.length}… (${added} ok)`;
-      let card = null;
-      if (set && num) card = await scryfall.cardBySetNumber(set, num);
-      if (!card) card = await scryfall.cardByName(name);
-      if (card) { cards = store.addCard(cards, card, qty); added++; } else failed++;
-      await new Promise(r => setTimeout(r, 90));
+  // Import unificato (Moxfield, Archidekt, Arena/MTGO, CSV): vedi import.js.
+  $('btn-import').addEventListener('click', () => SM.importer.open({
+    title: 'Importa nella lista',
+    apply: ({ items }) => {
+      store.mergeMany(cards, items);
+      store.save(cards);
+      renderList(); updateBadge();
+      const n = items.reduce((s, it) => s + it.qty, 0);
+      return `Aggiunte ${n} carte alla lista.`;
     }
-    store.save(cards);
-    statusEl.textContent = `✅ Aggiunte ${added} carte${failed ? `, ${failed} non trovate` : ''}.`;
-    btn.disabled = false;
-    renderList(); updateBadge();
-  }
+  }));
 
   $('btn-clear').addEventListener('click', () => {
     if (!cards.length) return;
@@ -754,9 +847,9 @@
     if (SM.cards && SM.cards.onCollectionChanged) SM.cards.onCollectionChanged();
   }
   $('btn-to-coll').addEventListener('click', (e) => {
-    if (!cards.length) { flash(e.currentTarget, 'Lista vuota'); return; }
+    if (!cards.length) { flash(e.currentTarget, 'Vuota'); return; }
     addToCollection(cards);
-    flash(e.currentTarget, `✅ ${store.totalCount(cards)} carte in collezione`);
+    flash(e.currentTarget, 'Aggiunte!', 'ok');
   });
 
   // ================= EXPORT =================
@@ -766,7 +859,7 @@
     try {
       if (Plugins.Clipboard) await Plugins.Clipboard.write({ string: text });
       else await navigator.clipboard.writeText(text);
-      flash($('btn-copy'), '✅ Copiata!');
+      flash($('btn-copy'), 'Copiata!', 'ok');
     } catch { prompt('Copia la lista:', text); }
   });
 
@@ -789,7 +882,7 @@
         await Plugins.Filesystem.writeFile({ path: fileName, data: csv, directory: 'CACHE', encoding: 'utf8' });
         const { uri } = await Plugins.Filesystem.getUri({ path: fileName, directory: 'CACHE' });
         await Plugins.Share.share({ title: 'Collezione ScanMtg', text: 'Collezione Magic (CSV per Moxfield)', files: [uri] });
-        flash($('btn-csv'), '✅ CSV creato!');
+        flash($('btn-csv'), 'CSV creato!', 'ok');
       } else {
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
         const a = document.createElement('a');
@@ -808,7 +901,7 @@
       if (Plugins.Clipboard) await Plugins.Clipboard.write({ string: text });
       else await navigator.clipboard.writeText(text);
     } catch { /* ignora */ }
-    alert('Lista copiata! ✅\n\nSu Cardmarket:\n1) crea/apri una Wants List (Magic)\n2) nelle impostazioni della lista imposta "Condizione minima" = Near Mint (NM)\n3) "Aggiungi una decklist" → incolla → conferma.\n\nLe carte con edizione scelta includono l\'espansione; quelle su "Default" restano generiche.');
+    alert('Lista copiata! \n\nSu Cardmarket:\n1) crea/apri una Wants List (Magic)\n2) nelle impostazioni della lista imposta "Condizione minima" = Near Mint (NM)\n3) "Aggiungi una decklist" → incolla → conferma.\n\nLe carte con edizione scelta includono l\'espansione; quelle su "Default" restano generiche.');
     const url = 'https://www.cardmarket.com/it/Magic/Wants';
     try {
       if (Plugins.Browser) await Plugins.Browser.open({ url });
@@ -819,15 +912,28 @@
   // (Le statistiche sono ora dentro la scheda Carte → Collezione, gestite da cards.js.)
 
   // ---- util ----
-  function flash(btn, msg) {
-    const old = btn.textContent;
-    btn.textContent = msg;
-    setTimeout(() => { btn.textContent = old; }, 1500);
+  // Salva/ripristina innerHTML, non textContent: i bottoni contengono un'icona SVG
+  // che textContent cancellerebbe al ripristino.
+  function flash(btn, msg, icon) {
+    // Bottoni della barra strumenti: cambia solo l'etichetta corta.
+    const lbl = btn.querySelector('.tool-l');
+    if (lbl) {
+      const was = lbl.dataset.orig || (lbl.dataset.orig = lbl.textContent);   // doppio tocco: non "impara" il messaggio
+      lbl.textContent = msg;
+      btn.classList.add('flash');
+      setTimeout(() => { lbl.textContent = was; btn.classList.remove('flash'); }, 1500);
+      return;
+    }
+    const old = btn.innerHTML;
+    btn.innerHTML = (icon && SM.ic ? SM.ic(icon) + ' ' : '') + msg;
+    setTimeout(() => { btn.innerHTML = old; }, 1500);
   }
   function updateBadge() {
     const badge = $('tab-badge');
     const n = store.totalCount(cards);
-    badge.textContent = n;
+    // Il contatore sta sopra un'icona: oltre 99 si scrive 99+, altrimenti una
+    // lista da mille carte sfonderebbe la scheda.
+    badge.textContent = n > 99 ? '99+' : n;
     badge.classList.toggle('hidden', n === 0);
   }
   function escapeHtml(s) {
@@ -842,7 +948,7 @@
     const on = e.target.checked;
     localStorage.setItem('scanmtg.italian', on ? '1' : '0');
     ocr.setLanguages(on ? 'eng+ita' : 'eng');
-    setStatus(on ? '🇮🇹 Italiano attivo (lettura un po\' più lenta).' : '');
+    setStatus(on ? 'Italiano attivo (lettura un po\' più lenta).' : '', false, 'globe');
   });
 
   // OpenCV e il DB impronte NON si caricano all'avvio: partono al primo uso dello
@@ -850,6 +956,18 @@
 
   updateBadge();
   setCamUI(false); // fotocamera spenta all'avvio: si accende col pulsante
+
+  // ---- Precaricamento in sottofondo ----
+  // Il database della scheda Regole (~10 MB) è la cosa più pesante dell'app.
+  // Lo prepariamo quando il telefono è fermo, a blocchi: aprendo la scheda è
+  // già pronta e non c'è nessuna attesa né scatto. Se l'utente ci arriva
+  // prima, load() è la stessa promessa: non si carica due volte.
+  function precaricaRegole() {
+    try { if (SM.rulesdb && !SM.rulesdb.isReady()) SM.rulesdb.load(); }
+    catch (e) { /* riproverà all'apertura della scheda */ }
+  }
+  if (window.requestIdleCallback) requestIdleCallback(precaricaRegole, { timeout: 8000 });
+  else setTimeout(precaricaRegole, 2500);
 
   // Service worker SOLO nella versione web (PWA), per l'uso offline.
   // Nell'app nativa Android non viene registrato (eviterebbe problemi di cache).

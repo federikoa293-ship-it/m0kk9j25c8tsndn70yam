@@ -31,7 +31,7 @@ function toCollectionCsv(cards) {
   ];
   const rows = cards.map(c => [
     c.qty, 0, c.name, c.anyEdition ? '' : (c.set || '').toLowerCase(), 'NM', 'English',
-    '', '', '', c.anyEdition ? '' : (c.collector || ''), 'False', 'False', ''
+    c.foil ? 'foil' : '', '', '', c.anyEdition ? '' : (c.collector || ''), 'False', 'False', ''
   ]);
   return [header, ...rows]
     .map(r => r.map(csvCell).join(','))
