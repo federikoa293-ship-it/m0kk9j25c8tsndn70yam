@@ -6,7 +6,7 @@
   <title>MejiK</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#14151a" />
+  <meta name="theme-color" content="#0a0a0a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -15,35 +15,59 @@
   <link rel="stylesheet" href="styles.css" />
   <script src="tesseract/tesseract.min.js"></script>
 </head>
-<body>
+<body data-view="view-scan">
   <header class="topbar">
-    <h1>🃏 MejiK</h1>
-    <span class="subtitle">Magic → Moxfield</span>
+    <h1>MejiK</h1>
+    <!-- Menu della sezione Gioco (dadi, primo, nuova partita…): visibile solo lì. -->
+    <button id="top-menu" class="top-menu" aria-label="Menu partita" title="Menu partita" aria-haspopup="menu"><i data-ic="menu"></i></button>
   </header>
 
   <main>
     <!-- ===== Tab Scanner ===== -->
     <section id="view-scan" class="view active">
-      <div id="cam-wrap" class="cam-wrap hidden">
-        <video id="cam" playsinline muted autoplay></video>
-        <div class="cam-guide"></div>
-        <div id="cam-flash" class="cam-flash"></div>
+      <!-- Scanner richiudibile: all'avvio è CHIUSO, così la ricerca per nome
+           è subito a portata e la fotocamera non occupa mezzo schermo. -->
+      <div class="scan-box">
+        <button id="scan-toggle" class="scan-toggle" aria-expanded="false" aria-controls="scan-panel">
+          <i data-ic="camera"></i>
+          <span class="scan-toggle-t">Scansiona con la fotocamera</span>
+          <i data-ic="down" class="scan-caret"></i>
+        </button>
+
+        <div id="scan-panel" class="scan-panel" hidden>
+          <div id="cam-wrap" class="cam-wrap hidden">
+            <video id="cam" playsinline muted autoplay></video>
+            <div class="cam-guide"></div>
+            <div id="cam-flash" class="cam-flash"></div>
+          </div>
+
+          <div id="cam-off" class="cam-off">
+            <span><i data-ic="camera"></i></span>
+            <p class="muted">Premi <b>Avvia scanner</b> per accendere la fotocamera</p>
+          </div>
+
+          <div class="scan-controls">
+            <div class="btn-row">
+              <button id="btn-shot" class="primary"><i data-ic="camera"></i> Avvia scanner</button>
+              <button id="btn-stop" class="ghost icon-btn hidden" title="Spegni fotocamera" aria-label="Spegni fotocamera"><i data-ic="stop"></i></button>
+            </div>
+            <label class="batch-toggle">
+              <input type="checkbox" id="auto-mode" /> Auto — scansiona di continuo
+            </label>
+            <label class="batch-toggle">
+              <input type="checkbox" id="it-mode" /> Includi carte in italiano (più lento)
+            </label>
+          </div>
+        </div>
       </div>
 
-      <div id="cam-off" class="cam-off">
-        <span>📷</span>
-        <p class="muted">Premi <b>Avvia scanner</b> per accendere la fotocamera</p>
-      </div>
-
-      <div class="scan-controls">
-        <button id="btn-shot" class="primary big">📷 Avvia scanner</button>
-        <button id="btn-stop" class="ghost hidden">⏹ Spegni fotocamera</button>
-        <label class="batch-toggle">
-          <input type="checkbox" id="auto-mode" /> Auto — scansiona di continuo
-        </label>
-        <label class="batch-toggle">
-          <input type="checkbox" id="it-mode" /> Includi carte in italiano (più lento)
-        </label>
+      <!-- Ricerca per nome: resta sempre in alto, sopra il risultato. -->
+      <div class="manual manual-top">
+        <div class="manual-row">
+          <input id="manual-input" type="text" placeholder="Cerca una carta per nome…"
+                 autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
+          <button id="btn-manual" class="secondary"><i data-ic="search"></i></button>
+        </div>
       </div>
 
       <div id="scan-status" class="status hidden"></div>
@@ -51,6 +75,7 @@
       <div id="scan-result" class="card-result hidden">
         <div class="result-top">
           <img id="result-thumb" class="result-thumb hidden" alt="" />
+          <button id="result-flip" class="ghost cv-flip-inline hidden" type="button"></button>
           <div class="result-names">
             <p class="result-label">Carta riconosciuta:</p>
             <h2 id="result-name">—</h2>
@@ -78,15 +103,9 @@
           <button class="qty-btn" data-act="inc">+</button>
         </div>
 
-        <button id="btn-add" class="primary">➕ Aggiungi alla lista</button>
-        <button id="btn-discard" class="ghost">Salta</button>
-      </div>
-
-      <div class="manual">
-        <p class="muted">OCR sbagliato? Cerca a mano (anche in italiano):</p>
-        <div class="manual-row">
-          <input id="manual-input" type="text" placeholder="Nome carta (es. Lightning Bolt / Fulmine)" />
-          <button id="btn-manual" class="secondary">Cerca</button>
+        <div class="btn-row">
+          <button id="btn-discard" class="ghost">Salta</button>
+          <button id="btn-add" class="primary"><i data-ic="plus"></i> Aggiungi alla lista</button>
         </div>
       </div>
     </section>
@@ -94,51 +113,29 @@
     <!-- ===== Tab Carte (Lista / Collezione / Mazzi) ===== -->
     <section id="view-list" class="view">
       <div class="subtabs">
-        <button class="subtab active" data-sub="sub-lista">📋 Lista</button>
-        <button class="subtab" data-sub="sub-coll">📚 Collezione</button>
-        <button class="subtab" data-sub="sub-decks">🃏 Mazzi</button>
+        <button class="subtab active" data-sub="sub-lista"><i data-ic="list"></i> Lista</button>
+        <button class="subtab" data-sub="sub-coll"><i data-ic="collection"></i> Collezione</button>
+        <button class="subtab" data-sub="sub-decks"><i data-ic="stack"></i> Mazzi</button>
       </div>
 
       <!-- --- Sotto-vista: Lista (quella storica) --- -->
       <div id="sub-lista" class="subview active">
       <div class="list-header">
         <span id="list-count" class="muted">0 carte</span>
-        <button id="btn-clear" class="ghost danger">Svuota</button>
+        <span class="hdr-acts">
+          <button id="btn-import" class="secondary sm" title="Importa (Moxfield, Archidekt, CSV…)"><i data-ic="import"></i> Importa</button>
+          <button id="btn-clear" class="ghost danger icon-btn" title="Svuota la lista" aria-label="Svuota la lista"><i data-ic="trash"></i></button>
+        </span>
       </div>
-      <div class="list-actions">
-        <button id="btn-import" class="secondary">📥 Importa da Moxfield</button>
-        <button id="btn-to-coll" class="secondary">📚 Aggiungi lista alla collezione</button>
+      <!-- Barra strumenti compatta: icona + etichetta corta, tutto su una riga. -->
+      <div class="tools">
+        <button id="btn-to-coll" class="tool" title="Aggiungi la lista alla collezione"><i data-ic="collection"></i><span class="tool-l">Collezione</span></button>
+        <button id="btn-copy" class="tool" title="Copia la lista (formato Moxfield)"><i data-ic="clipboard"></i><span class="tool-l">Copia</span></button>
+        <button id="btn-share" class="tool" title="Condividi la lista"><i data-ic="share"></i><span class="tool-l">Condividi</span></button>
+        <button id="btn-csv" class="tool" title="Esporta CSV per la collezione Moxfield"><i data-ic="csv"></i><span class="tool-l">CSV</span></button>
+        <button id="btn-cardmarket" class="tool" title="Compra su Cardmarket (Wants)"><i data-ic="cart"></i><span class="tool-l">Cardmarket</span></button>
       </div>
       <ul id="card-list" class="card-list"></ul>
-
-      <p class="muted export-title">Per un mazzo (lista testuale):</p>
-      <div class="export-bar">
-        <button id="btn-copy" class="primary">📋 Copia lista</button>
-        <button id="btn-share" class="secondary">📤 Condividi</button>
-      </div>
-      <p class="muted export-title">Per la collezione (file .csv):</p>
-      <div class="export-bar">
-        <button id="btn-csv" class="primary">📄 Esporta CSV (Collezione)</button>
-      </div>
-      <p class="muted export-title">Per comprarle:</p>
-      <div class="export-bar">
-        <button id="btn-cardmarket" class="secondary">🛒 Compra su Cardmarket (Wants)</button>
-      </div>
-      <details class="moxfield-help">
-        <summary>Come importare su Moxfield</summary>
-        <p><strong>In un mazzo:</strong></p>
-        <ol>
-          <li>Tocca <em>Copia lista</em>.</li>
-          <li>Su moxfield.com apri un deck → <em>More</em> → <em>Bulk Edit</em> / <em>Import</em>.</li>
-          <li>Incolla e conferma.</li>
-        </ol>
-        <p><strong>Nella collezione:</strong></p>
-        <ol>
-          <li>Tocca <em>Esporta CSV</em> e salva/condividi il file <code>.csv</code>.</li>
-          <li>Su moxfield.com vai in <em>Collection</em> → <em>Import</em> → carica il file <code>.csv</code>.</li>
-        </ol>
-        <p class="muted">Il CSV usa valori predefiniti: Near Mint, Inglese, non foil.</p>
-      </details>
       </div><!-- /sub-lista -->
 
       <!-- --- Sotto-vista: Collezione (renderizzata da cards.js) --- -->
@@ -150,23 +147,51 @@
 
     <!-- ===== Tab Vite (contatore partita) ===== -->
     <section id="view-life" class="view"></section>
+
+    <!-- ===== Tab Regole (motore di ricerca offline, renderizzata da rules.js) ===== -->
+    <section id="view-rules" class="view"></section>
   </main>
 
   <nav class="tabbar">
-    <button class="tab active" data-view="view-scan">Scanner</button>
-    <button class="tab" data-view="view-list">Carte <span id="tab-badge" class="badge hidden">0</span></button>
-    <button class="tab" data-view="view-life">Gioco</button>
+    <!-- Solo icone. Le etichette restano in aria-label/title: sparite dallo
+         schermo, non dall'accessibilità. -->
+    <button class="tab active" data-view="view-scan" aria-label="Scanner" title="Scanner">
+      <i data-ic="camera"></i>
+    </button>
+    <button class="tab" data-view="view-list" aria-label="Carte" title="Carte">
+      <i data-ic="collection"></i><span id="tab-badge" class="badge hidden">0</span>
+    </button>
+    <button class="tab" data-view="view-life" aria-label="Gioco" title="Gioco">
+      <i data-ic="controller"></i>
+    </button>
+    <button class="tab" data-view="view-rules" aria-label="Regole" title="Regole">
+      <i data-ic="book"></i>
+    </button>
   </nav>
 
   <!-- OpenCV (~10 MB) viene iniettato solo al primo avvio dello scanner (vedi ensureScanAssets in app.js). -->
+  <!-- Icone, animazioni e navigazione per prime: tutti gli altri moduli le usano. -->
+  <script src="js/icons.js"></script>
+  <script src="js/anim.js"></script>
+  <script src="js/nav.js"></script>
+  <script src="js/dropdown.js"></script>
   <script src="js/phash.js"></script>
   <script src="js/imagematch.js"></script>
   <script src="js/scryfall.js"></script>
   <script src="js/ocr.js"></script>
   <script src="js/moxfield.js"></script>
   <script src="js/store.js"></script>
+  <script src="js/suggest.js"></script>
+  <script src="js/import.js"></script>
   <script src="js/app.js"></script>
   <script src="js/cards.js"></script>
+  <script src="js/combos.js"></script>
   <script src="js/life.js"></script>
+  <!-- Motore regole: i dati in www/data/ si caricano solo all'apertura della scheda. -->
+  <script src="js/rulesdb.js"></script>
+  <script src="js/rules.js"></script>
+  <script src="js/ptr.js"></script>
+  <!-- Sostituisce i segnaposto data-ic dell'HTML statico con le icone vere. -->
+  <script>SM.icons.hydrate();</script>
 </body>
 </html>
